@@ -1,0 +1,115 @@
+package com.example.offlinepdfreader
+
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Button
+import android.widget.EditText
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import com.github.barteksc.pdfviewer.PDFView
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import java.io.File
+import java.io.FileOutputStream
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var pdfView: PDFView
+    private var currentPdfFile: File? = null
+    private var isNightMode = false
+
+    private val pickPdfLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        uri?.let { loadPdfFromUri(it) }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        PDFBoxResourceLoader.init(applicationContext)
+
+        pdfView = findViewById(R.id.pdfView)
+        val btnOpen = findViewById<Button>(R.id.btnOpen)
+        val btnAddText = findViewById<Button>(R.id.btnAddText)
+        val btnNight = findViewById<Button>(R.id.btnNight)
+
+        btnOpen.setOnClickListener {
+            pickPdfLauncher.launch("application/pdf")
+        }
+
+        btnAddText.setOnClickListener {
+            if (currentPdfFile == null) {
+                Toast.makeText(this, "Pehle PDF open karein", Toast.LENGTH_SHORT).show()
+            } else {
+                showAddTextDialog()
+            }
+        }
+
+        btnNight.setOnClickListener {
+            isNightMode = !isNightMode
+            currentPdfFile?.let { displayPdf(it) }
+        }
+    }
+
+    private fun loadPdfFromUri(uri: Uri) {
+        val tempFile = File(cacheDir, "edited_doc.pdf")
+        contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(tempFile).use { output ->
+                input.copyTo(output)
+            }
+        }
+        currentPdfFile = tempFile
+        displayPdf(tempFile)
+    }
+
+    private fun displayPdf(file: File) {
+        pdfView.fromFile(file)
+            .nightMode(isNightMode)
+            .enableSwipe(true)
+            .enableDoubletap(true)
+            .load()
+    }
+
+    private fun showAddTextDialog() {
+        val input = EditText(this)
+        input.hint = "PDF par likhne ke liye text daalein"
+
+        AlertDialog.Builder(this)
+            .setTitle("Edit PDF (Add Text Note)")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val text = input.text.toString()
+                if (text.isNotEmpty()) addTextToPdf(text)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun addTextToPdf(noteText: String) {
+        val file = currentPdfFile ?: return
+        try {
+            val document = PDDocument.load(file)
+            val page = document.getPage(pdfView.currentPage)
+            val contentStream = PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true)
+            contentStream.beginText()
+            contentStream.setFont(PDType1Font.HELVETICA_BOLD, 16f)
+            contentStream.newLineAtOffset(50f, 700f)
+            contentStream.showText(noteText)
+            contentStream.endText()
+            contentStream.close()
+
+            val outFile = File(getExternalFilesDir(null), "Saved_Edited_${System.currentTimeMillis()}.pdf")
+            document.save(outFile)
+            document.close()
+
+            currentPdfFile = outFile
+            displayPdf(outFile)
+            Toast.makeText(this, "Saved: ${outFile.absolutePath}", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
